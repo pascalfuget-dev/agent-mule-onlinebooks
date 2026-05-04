@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:mcp="http://www.mulesoft.org/schema/mule/mcp"
+      xmlns:os="http://www.mulesoft.org/schema/mule/os"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+        http://www.mulesoft.org/schema/mule/mcp  http://www.mulesoft.org/schema/mule/mcp/current/mule-mcp.xsd
+        http://www.mulesoft.org/schema/mule/os   http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+
+    <configuration-properties file="config.properties" doc:name="Configuration properties"/>
+
+    <!-- HTTP Listener -->
+    <http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config">
+        <http:listener-connection host="0.0.0.0" port="${http.listener.port}"/>
+    </http:listener-config>
+
+    <!-- HTTP Request → proxy LLM (local ou ngrok/cloudflared) -->
+    <http:request-config name="HTTP_Request_config" doc:name="HTTP Request config - LLM Proxy" responseTimeout="120000">
+        <http:request-connection
+            protocol="${llm.proxy.protocol}"
+            host="${llm.proxy.host}"
+            port="${llm.proxy.port}"/>
+    </http:request-config>
+
+    <!-- ObjectStore → historique de sessions en mémoire -->
+    <os:object-store name="sessionStore"
+        doc:name="Session Store"
+        maxEntries="500"
+        entryTtl="60"
+        entryTtlUnit="MINUTES"
+        persistent="false"/>
+
+    <!-- MCP Client → de MCP bridge onlinebooks --> 
+    <mcp:client-config clientName="agent-onlinebooks" clientVersion="1.0.0" name="Client-mcp">
+        <mcp:streamable-http-client-connection serverUrl="https://pf-mfg-001-wnashv.kipma3.deu-c1.cloudhub.io" mcpEndpointPath="/mcp/onlinebooks/"></mcp:streamable-http-client-connection>
+    </mcp:client-config>
+
+</mule>

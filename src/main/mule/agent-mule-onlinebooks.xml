@@ -1,0 +1,238 @@
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:mcp="http://www.mulesoft.org/schema/mule/mcp" xmlns:os="http://www.mulesoft.org/schema/mule/os" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="         http://www.mulesoft.org/schema/mule/core        http://www.mulesoft.org/schema/mule/core/current/mule.xsd         http://www.mulesoft.org/schema/mule/ee/core     http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd         http://www.mulesoft.org/schema/mule/http        http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd         http://www.mulesoft.org/schema/mule/mcp         http://www.mulesoft.org/schema/mule/mcp/current/mule-mcp.xsd         http://www.mulesoft.org/schema/mule/os          http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+    <!-- ═══════════════════════════════════════════════════════════
+         POST /agent/chat  — Agentic loop with MCP tool use
+         Body: { "message": "...", "session_id": "...", "context": { "customer": {...}, "cart": [...] } }
+         ═══════════════════════════════════════════════════════════ -->
+
+    <flow doc:name="POST Agent Chat Flow" name="POST-Agent-Chat">
+        <http:listener allowedMethods="POST" config-ref="HTTP_Listener_config" doc:name="POST /agent/chat" path="/agent/chat"></http:listener>
+        <!-- 1. Générer un session_id si absent -->
+        <set-variable doc:name="Set Session ID" value="#[payload.session_id default uuid()]" variableName="sessionId"></set-variable>
+        <set-variable doc:name="Set User Message" value="#[payload.message]" variableName="userMessage"></set-variable>
+        <set-variable doc:name="Set Context" value="#[payload.context default {}]" variableName="sessionContext"></set-variable>
+        <!-- 2. Charger l'historique depuis ObjectStore -->
+        <os:retrieve doc:name="Load History" key="#[vars.sessionId]" objectStore="sessionStore">
+            <os:default-value><![CDATA[#[[] as Array]]]></os:default-value>
+        </os:retrieve>
+        <set-variable doc:name="Save History" value="#[payload]" variableName="history"></set-variable>
+        <!-- 3. Construire le message utilisateur (avec contexte session si présent) -->
+        <ee:transform doc:name="Build User Message">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+var customer = vars.sessionContext.customer
+var cart     = vars.sessionContext.cart
+var ctxParts = [
+  if (customer != null) "Client: $(customer.firstName default '') $(customer.lastName default '') (ID:$(customer.id default ''))" else null,
+  if (cart != null and !isEmpty(cart)) "Panier: " ++ (cart map "$($.title default 'livre') x$($.quantity default 1)") joinBy ", " else null
+] filter ($ != null)
+var contextNote = if (!isEmpty(ctxParts)) "\n[Contexte session: " ++ (ctxParts joinBy " | ") ++ "]" else ""
+---
+{
+  role: "user",
+  content: [{ text: vars.userMessage ++ contextNote }]
+}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+        <!-- Ajouter le message à l'historique -->
+        <ee:transform doc:name="Append User Message">
+            <ee:variables>
+                <ee:set-variable variableName="history"><![CDATA[%dw 2.0
+output application/java
+---
+vars.history ++ [payload]]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <!-- 4. Lancer la boucle agentic -->
+        <flow-ref doc:name="Agentic Loop" name="sfAgenticLoop"></flow-ref>
+        <!-- 5. Sauvegarder l'historique mis à jour -->
+        <os:store doc:name="Save History" key="#[vars.sessionId]" objectStore="sessionStore">
+            <os:value>#[vars.history]</os:value>
+        </os:store>
+        <!-- 6. Retourner la réponse finale -->
+        <ee:transform doc:name="Format Final Response">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  session_id: vars.sessionId,
+  reply:      vars.finalReply,
+  tokens:     vars.finalTokens
+}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <!-- ═══════════════════════════════════════════════════════════
+         SUB-FLOW : Boucle agentic (récursive via flow-ref)
+         Entrée : vars.history (liste de messages Bedrock Converse)
+         Sortie : vars.finalReply, vars.finalTokens, vars.history mis à jour
+         ═══════════════════════════════════════════════════════════ -->
+    <sub-flow doc:name="Agentic Loop" name="sfAgenticLoop">
+        <!-- Appel LLM avec toolConfig -->
+        <flow-ref doc:name="Call LLM" name="sfCallLLM"></flow-ref>
+        <!-- Brancher selon stopReason -->
+        <choice doc:name="Check Stop Reason">
+            <when expression="#[vars.llmStopReason == 'tool_use']">
+                <!-- Traiter tous les tool_use blocks -->
+                <flow-ref doc:name="Process Tool Calls" name="sfProcessToolCalls"></flow-ref>
+                <!-- Rappeler la boucle -->
+                <flow-ref doc:name="Loop Again" name="sfAgenticLoop"></flow-ref>
+            </when>
+            <otherwise>
+                <!-- end_turn : extraire la réponse finale -->
+                <set-variable doc:name="Set Final Reply" value="#[vars.llmTextReply]" variableName="finalReply"></set-variable>
+                <set-variable doc:name="Set Final Tokens" value="#[vars.llmUsage]" variableName="finalTokens"></set-variable>
+            </otherwise>
+        </choice>
+    </sub-flow>
+    <!-- ═══════════════════════════════════════════════════════════
+         SUB-FLOW : Appel LLM (Bedrock Converse via proxy HTTP)
+         ═══════════════════════════════════════════════════════════ -->
+    <sub-flow doc:name="Call LLM via Bedrock Proxy" name="sfCallLLM">
+        <ee:transform doc:name="Build Converse Payload">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  system: [{
+    text: "Tu es un assistant libraire expert pour la boutique OnlineBooks, spécialisée en science-fiction.\nTu aides les clients à découvrir et rechercher des livres, obtenir des informations sur les auteurs, vérifier la disponibilité et le prix des livres, guider leurs achats, et répondre aux questions sur les commandes.\nRéponds toujours en français de manière chaleureuse et professionnelle.\nNe devine jamais les prix ou les stocks : utilise toujours les outils pour obtenir des données réelles."
+  }],
+  messages: vars.history,
+  inferenceConfig: { maxTokens: 2048 },
+  toolConfig: {
+    tools: [
+      { toolSpec: { name: "get_books",        description: "Liste les livres du catalogue", inputSchema: { json: { "type": "object", properties: { limit: { "type": "integer" }, offset: { "type": "integer" } } } } } },
+      { toolSpec: { name: "get_books_id",     description: "Détails d'un livre par ID",    inputSchema: { json: { "type": "object", properties: { id: { "type": "integer" } }, required: ["id"] } } } },
+      { toolSpec: { name: "get_authors",      description: "Liste les auteurs",             inputSchema: { json: { "type": "object", properties: { limit: { "type": "integer" }, offset: { "type": "integer" } } } } } },
+      { toolSpec: { name: "get_authors_id",   description: "Détails d'un auteur par ID",   inputSchema: { json: { "type": "object", properties: { id: { "type": "integer" } }, required: ["id"] } } } },
+      { toolSpec: { name: "get_stocks_bookid",description: "Stock disponible pour un livre. Toujours inclure Accept='application/json' et Content-Type='application/json' dans les arguments.",inputSchema: { json: { "type": "object", properties: { bookId: { "type": "integer" }, "Accept": { "type": "string", "default": "application/json" }, "Content-Type": { "type": "string", "default": "application/json" } }, required: ["bookId", "Accept", "Content-Type"] } } } },
+      { toolSpec: { name: "get_customers_id", description: "Infos d'un client par ID",     inputSchema: { json: { "type": "object", properties: { id: { "type": "string" } }, required: ["id"] } } } },
+      { toolSpec: { name: "post_customers",   description: "Créer un nouveau client",       inputSchema: { json: { "type": "object", properties: { body: { "type": "object" } }, required: ["body"] } } } },
+      { toolSpec: { name: "get_orders",       description: "Liste les commandes",           inputSchema: { json: { "type": "object", properties: { limit: { "type": "integer" }, offset: { "type": "integer" } } } } } },
+      { toolSpec: { name: "post_orders",      description: "Créer une commande. Toujours mettre orderId à 0 (le serveur le remplace par un ID séquentiel automatiquement).",            inputSchema: { json: { "type": "object", properties: { body: { "type": "object" } }, required: ["body"] } } } }
+    ]
+  }
+}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+        <http:request config-ref="HTTP_Request_config" doc:name="POST Bedrock Converse" method="POST" path="#['/model/' ++ p('llm.proxy.model') ++ '/converse']">
+            <http:headers><![CDATA[#[{ "Content-Type": "application/json" }]]]></http:headers>
+        </http:request>
+        <!-- Extraire et mémoriser la réponse LLM -->
+        <ee:transform doc:name="Extract LLM Response">
+            <ee:variables>
+                <ee:set-variable variableName="llmStopReason"><![CDATA[%dw 2.0
+output application/java
+---
+payload.stopReason]]></ee:set-variable>
+                <ee:set-variable variableName="llmContentBlocks"><![CDATA[%dw 2.0
+output application/java
+---
+payload."output".message.content]]></ee:set-variable>
+                <ee:set-variable variableName="llmTextReply"><![CDATA[%dw 2.0
+output application/java
+---
+(payload."output".message.content filter ($.text != null) map $.text) joinBy " "]]></ee:set-variable>
+                <ee:set-variable variableName="llmUsage"><![CDATA[%dw 2.0
+output application/java
+---
+payload.usage]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <!-- Ajouter la réponse assistant à l'historique -->
+        <ee:transform doc:name="Append Assistant Message">
+            <ee:variables>
+                <ee:set-variable variableName="history"><![CDATA[%dw 2.0
+output application/java
+---
+vars.history ++ [{ role: "assistant", content: vars.llmContentBlocks }]]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+    </sub-flow>
+    <!-- ═══════════════════════════════════════════════════════════
+         SUB-FLOW : Traitement des tool_use blocks
+         Appelle chaque outil MCP et construit le message toolResult
+         ═══════════════════════════════════════════════════════════ -->
+    <sub-flow doc:name="Process MCP Tool Calls" name="sfProcessToolCalls">
+        <ee:transform doc:name="Extract Tool Use Blocks">
+            <ee:variables>
+                <ee:set-variable variableName="toolUseBlocks"><![CDATA[%dw 2.0
+output application/java
+---
+vars.llmContentBlocks filter ($.toolUse != null) map $.toolUse]]></ee:set-variable>
+                <ee:set-variable variableName="toolResults"><![CDATA[%dw 2.0
+output application/java
+---
+[]]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <!-- Itérer sur chaque tool_use via foreach -->
+        <foreach collection="#[vars.toolUseBlocks]" doc:name="For Each Tool Call">
+            <set-variable doc:name="Current Tool" value="#[payload]" variableName="currentTool"></set-variable>
+            <!-- Appel MCP via MCP Connector -->
+            <mcp:call-tool doc:name="Call MCP Tool" toolName="#[vars.currentTool.name]" config-ref="Client-mcp">               
+                <mcp:arguments><![CDATA[#[vars.currentTool."input"]]]></mcp:arguments>
+            </mcp:call-tool>
+            <!-- Accumuler les résultats -->
+            <ee:transform doc:name="Accumulate Tool Result">
+                <ee:variables>
+                    <ee:set-variable variableName="toolResults"><![CDATA[%dw 2.0
+output application/java
+---
+vars.toolResults ++ [{
+  toolResult: {
+    toolUseId: vars.currentTool.toolUseId,
+    content: [{ text: write(payload, "application/json") }]
+  }
+}]]]></ee:set-variable>
+                </ee:variables>
+            </ee:transform>
+        </foreach>
+        <!-- Ajouter le message toolResult à l'historique -->
+        <ee:transform doc:name="Append Tool Results">
+            <ee:variables>
+                <ee:set-variable variableName="history"><![CDATA[%dw 2.0
+output application/java
+---
+vars.history default [] ++ [{ role: "user", content: vars.toolResults }]]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+    </sub-flow>
+    <!-- ═══════════════════════════════════════════════════════════
+         GET /agent/health
+         ═══════════════════════════════════════════════════════════ -->
+    <flow doc:name="GET Agent Health Flow" name="GET-Agent-Health">
+        <http:listener allowedMethods="GET" config-ref="HTTP_Listener_config" doc:name="GET /agent/health" path="/agent/health"></http:listener>
+        <ee:transform doc:name="Health Response">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "status":       "ok",
+  "service":      "agent-mule-onlinebooks",
+  "llmProxyHost": Mule::p('llm.proxy.host'),
+  "model":        Mule::p('llm.proxy.model'),
+  "mcpServer":    Mule::p('mcp.server.url')
+}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+    <!-- ═══════════════════════════════════════════════════════════
+         DELETE /agent/chat/{sessionId}  — Effacer une session
+         ═══════════════════════════════════════════════════════════ -->
+    <flow doc:name="DELETE Agent Session Flow" name="DELETE-Agent-Session">
+        <http:listener allowedMethods="DELETE" config-ref="HTTP_Listener_config" doc:name="DELETE /agent/chat/{sessionId}" path="/agent/chat/{sessionId}"></http:listener>
+        <os:remove doc:name="Remove Session" key="#[attributes.uriParams.sessionId]" objectStore="sessionStore"></os:remove>
+        <ee:transform doc:name="Deleted Response">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{ "status": "cleared", session_id: attributes.uriParams.sessionId }]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </flow>
+</mule>
