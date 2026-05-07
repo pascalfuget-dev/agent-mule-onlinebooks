@@ -5,15 +5,21 @@
       xmlns:http="http://www.mulesoft.org/schema/mule/http"
       xmlns:mcp="http://www.mulesoft.org/schema/mule/mcp"
       xmlns:os="http://www.mulesoft.org/schema/mule/os"
+      xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-configuration-properties"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="
         http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
         http://www.mulesoft.org/schema/mule/a2a  http://www.mulesoft.org/schema/mule/a2a/current/mule-a2a.xsd
         http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
         http://www.mulesoft.org/schema/mule/mcp  http://www.mulesoft.org/schema/mule/mcp/current/mule-mcp.xsd
-        http://www.mulesoft.org/schema/mule/os   http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+        http://www.mulesoft.org/schema/mule/os   http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+        http://www.mulesoft.org/schema/mule/secure-configuration-properties http://www.mulesoft.org/schema/mule/secure-configuration-properties/current/mule-secure-configuration-properties.xsd">
+
 
     <configuration-properties file="config.properties" doc:name="Configuration properties"/>
+    <secure-properties:config doc:name="Secure Configuration Properties" name="Secure_Config" file="secure.properties" key="${secure.key}">
+        <secure-properties:encrypt algorithm="AES" mode="CBC"/>
+    </secure-properties:config>
 
     <!-- HTTP Listener (REST /agent/chat legacy) -->
     <http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config">

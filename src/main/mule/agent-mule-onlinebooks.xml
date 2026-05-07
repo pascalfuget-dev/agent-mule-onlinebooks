@@ -163,6 +163,41 @@ output application/json
     </flow>
 
     <!-- ═══════════════════════════════════════════════════════════
+         SUB-FLOW : Obtenir un access token OAuth (client credentials)
+         Appelle POST /oauth/token sur le proxy LLM.
+         Met le token dans vars.llmAccessToken (réutilisé pendant toute
+         la session, renouvelé si absent ou expiré).
+         ═══════════════════════════════════════════════════════════ -->
+    <sub-flow doc:name="Get LLM Access Token" name="sfGetLLMToken">
+        <choice doc:name="Token déjà valide ?">
+            <when expression="#[vars.llmAccessToken == null]">
+                <ee:transform doc:name="Build Token Request">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  grant_type:    "client_credentials",
+  client_id:     p('llm.proxy.client.id'),
+  client_secret: p('llm.proxy.client.secret')
+}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+                <http:request config-ref="HTTP_Request_config" doc:name="POST /oauth/token"
+                    method="POST" path="/oauth/token">
+                    <http:headers><![CDATA[#[{ "Content-Type": "application/json" }]]]></http:headers>
+                </http:request>
+                <set-variable doc:name="Store Access Token"
+                    variableName="llmAccessToken"
+                    value="#[payload.access_token]"/>
+            </when>
+            <otherwise>
+                <logger doc:name="Token réutilisé" level="DEBUG" message="LLM access token already available, skipping OAuth"/>
+            </otherwise>
+        </choice>
+    </sub-flow>
+
+    <!-- ═══════════════════════════════════════════════════════════
          SUB-FLOW : Boucle agentic (récursive via flow-ref)
          ═══════════════════════════════════════════════════════════ -->
     <sub-flow doc:name="Agentic Loop" name="sfAgenticLoop">
@@ -184,6 +219,7 @@ output application/json
          Lit le systemPrompt depuis onlinebooks-agent.json (classpath)
          ═══════════════════════════════════════════════════════════ -->
     <sub-flow doc:name="Call LLM via Bedrock Proxy" name="sfCallLLM">
+        <flow-ref doc:name="Get LLM Token" name="sfGetLLMToken"/>
         <ee:transform doc:name="Build Converse Payload">
             <ee:message>
                 <ee:set-payload><![CDATA[%dw 2.0
@@ -214,7 +250,10 @@ var systemPrompt    = agentDescriptor.systemPrompt
 
         <http:request config-ref="HTTP_Request_config" doc:name="POST Bedrock Converse" method="POST"
             path="#['/model/' ++ p('llm.proxy.model') ++ '/converse']">
-            <http:headers><![CDATA[#[{ "Content-Type": "application/json" }]]]></http:headers>
+            <http:headers><![CDATA[#[{
+  "Content-Type":  "application/json",
+  "Authorization": "Bearer " ++ (vars.llmAccessToken as String)
+}]]]></http:headers>
         </http:request>
 
         <ee:transform doc:name="Extract LLM Response">
