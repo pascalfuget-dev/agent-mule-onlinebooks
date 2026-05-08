@@ -3,7 +3,7 @@
     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/maven-v4_0_0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.mycompany</groupId>
+    <groupId>bcb991d0-dc5b-4ff7-b0d9-bda707983f40</groupId>
     <artifactId>agent-mule-onlinebooks</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <packaging>mule-application</packaging>
@@ -30,10 +30,54 @@
                 <version>${mule.maven.plugin.version}</version>
                 <extensions>true</extensions>
                 <configuration>
+                    <additionalPluginDependencies/>
+                    <cloudhub2Deployment>
+                        <uri>https://anypoint.mulesoft.com</uri>
+                        <provider>MC</provider>
+                        <environment>${deploy.environment}</environment>
+                        <businessGroupId>${deploy.businessGroupId}</businessGroupId>
+                        <username>${deploy.username}</username>
+                        <password>${deploy.password}</password>
+                        <target>${deploy.target}</target>
+                        <muleVersion>${deploy.muleVersion}</muleVersion>
+                        <releaseChannel>EDGE</releaseChannel>
+                        <javaVersion>17</javaVersion>
+                        <applicationName>${deploy.appName}</applicationName>
+                        <replicas>1</replicas>
+                        <vCores>0.1</vCores>
+                        <deploymentSettings>
+                            <generateDefaultPublicUrl>true</generateDefaultPublicUrl>
+                            <updateStrategy>rolling</updateStrategy>
+                        </deploymentSettings>
+                        <properties>
+                            <llm.proxy.host>${deploy.llm.proxy.host}</llm.proxy.host>
+                            <llm.proxy.protocol>${deploy.llm.proxy.protocol}</llm.proxy.protocol>
+                            <llm.proxy.port>${deploy.llm.proxy.port}</llm.proxy.port>
+                        </properties>
+                        <secureProperties>
+                            <secure.key>${deploy.secure.key}</secure.key>
+                        </secureProperties>
+                    </cloudhub2Deployment>
                 </configuration>
+                <dependencies>
+                    <dependency>
+                        <groupId>xml-resolver</groupId>
+                        <artifactId>xml-resolver</artifactId>
+                        <version>1.2</version>
+                    </dependency>
+                </dependencies>
             </plugin>
         </plugins>
     </build>
+    <distributionManagement>
+        <repository>
+            <id>anypoint-exchange-v3</id>
+            <name>Anypoint Exchange</name>
+            <url>https://maven.anypoint.mulesoft.com/api/v3/organizations/bcb991d0-dc5b-4ff7-b0d9-bda707983f40/maven</url>
+            <layout>default</layout>
+        </repository>
+    </distributionManagement>
+
     <repositories>
             <repository>
             <id>anypoint-exchange-v3</id>

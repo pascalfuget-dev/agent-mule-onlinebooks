@@ -7,14 +7,14 @@
         "name": "Run Mule Application",
         "noDebug": true,
         "mule.project": "${workspaceFolder}",
-        "mule.runtime.args": "${config:mule.runtime.defaultArguments}"
+        "mule.runtime.args": "-M-Dsecure.key=onlinebooks1234!"
       },
       {
         "type": "mule-xml-debugger",
         "request": "launch",
         "name": "Debug Mule Application",
         "mule.project": "${workspaceFolder}",
-        "mule.runtime.args": "${config:mule.runtime.defaultArguments}"
+        "mule.runtime.args": "-M-Dsecure.key=onlinebooks1234!"
       }
     ]
   }

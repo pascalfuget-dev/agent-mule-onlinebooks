@@ -178,8 +178,8 @@ output application/json
 ---
 {
   grant_type:    "client_credentials",
-  client_id:     p('llm.proxy.client.id'),
-  client_secret: p('llm.proxy.client.secret')
+  client_id:     p('secure::llm.proxy.client.id'),
+  client_secret: p('secure::llm.proxy.client.secret')
 }]]></ee:set-payload>
                     </ee:message>
                 </ee:transform>
@@ -216,7 +216,7 @@ output application/json
 
     <!-- ═══════════════════════════════════════════════════════════
          SUB-FLOW : Appel LLM
-         Lit le systemPrompt depuis onlinebooks-agent.json (classpath)
+         Lit le systemPrompt depuis a2a-card.json (classpath)
          ═══════════════════════════════════════════════════════════ -->
     <sub-flow doc:name="Call LLM via Bedrock Proxy" name="sfCallLLM">
         <flow-ref doc:name="Get LLM Token" name="sfGetLLMToken"/>
@@ -224,7 +224,7 @@ output application/json
             <ee:message>
                 <ee:set-payload><![CDATA[%dw 2.0
 output application/json
-var agentDescriptor = readUrl("classpath://onlinebooks-agent.json", "application/json")
+var agentDescriptor = readUrl("classpath://a2a-card.json", "application/json")
 var systemPrompt    = agentDescriptor.systemPrompt
 ---
 {
@@ -343,7 +343,7 @@ vars.history default [] ++ [{ role: "user", content: vars.toolResults }]]]></ee:
             <ee:message>
                 <ee:set-payload><![CDATA[%dw 2.0
 output application/json
-var agentDescriptor = readUrl("classpath://onlinebooks-agent.json", "application/json")
+var agentDescriptor = readUrl("classpath://a2a-card.json", "application/json")
 ---
 {
   status:       "ok",
